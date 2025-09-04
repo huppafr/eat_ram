@@ -1,76 +1,80 @@
 #!/usr/bin/env python3
 """
-Script to consume all available RAM on a Linux system
-WARNING: This will severely impact system performance and may cause system instability!
+Script to continuously consume ALL available RAM on a Linux system
+WARNING: This will make the system extremely unstable! Use with extreme caution.
 """
 
 import psutil
 import sys
 import time
-import os
-
-def get_available_memory():
-    """Get available memory in bytes"""
-    try:
-        # Use psutil to get available memory
-        available = psutil.virtual_memory().available
-        return available
-    except Exception as e:
-        print(f"Error getting memory info: {e}")
-        return 0
 
 def consume_memory():
-    """Consume memory until system runs out"""
-    print("Starting memory consumption...")
-    print("Press Ctrl+C to stop")
+    """Continuously consume memory as it becomes available"""
+    print("Starting CONTINUOUS memory consumption...")
+    print("Press Ctrl+C to stop (releasing memory may take time)")
     
     # Get initial memory info
     initial_memory = psutil.virtual_memory()
-    print(f"Initial RAM: {initial_memory.total / (1024**3):.2f} GB")
-    print(f"Available RAM: {initial_memory.available / (1024**3):.2f} GB")
+    print(f"Total RAM: {initial_memory.total / (1024**3):.2f} GB")
+    print(f"Initial available: {initial_memory.available / (1024**3):.2f} GB")
     
     # Create list to hold memory references
     memory_blocks = []
     allocated_mb = 0
+    last_report = 0
+    
+    print("\nMonitoring and filling memory in real-time...")
+    print("-" * 60)
     
     try:
         while True:
-            # Allocate 100MB chunks
-            chunk_size = 100 * 1024 * 1024  # 100MB in bytes
+            # Get current available memory
+            current_memory = psutil.virtual_memory()
+            available = current_memory.available
             
-            # Check available memory before allocation
-            available = psutil.virtual_memory().available
-            if available < chunk_size:
-                print(f"Available memory low: {available / (1024**2):.2f} MB")
-                break
-                
-            # Allocate memory
+            # === ТРЁХУРОВНЕВАЯ АДАПТАЦИЯ РАЗМЕРА ЧАНКА ===
+            if available >= 100 * 1024 * 1024:  # 100 MiB
+                chunk_size = 100 * 1024 * 1024
+            elif available >= 10 * 1024 * 1024:   # 10 MiB
+                chunk_size = 10 * 1024 * 1024
+            elif available >= 1 * 1024 * 1024:    # 1 MiB
+                chunk_size = 1 * 1024 * 1024
+            else:
+                # Wait if less than 1 MiB available
+                if time.time() - last_report > 2:
+                    print(f"⚠️  Waiting for memory... Available: {available / (1024**2):.2f} MiB")
+                    last_report = time.time()
+                time.sleep(0.5)
+                continue
+            
+            # Try to allocate
             try:
-                # Create a bytearray of specified size
                 block = bytearray(chunk_size)
                 memory_blocks.append(block)
-                allocated_mb += 100
+                allocated_mb += chunk_size / (1024 * 1024)
                 
-                # Print progress every 100MB
-                if allocated_mb % 100 == 0:
-                    current_memory = psutil.virtual_memory()
-                    print(f"Allocated: {allocated_mb} MB | "
-                          f"Available: {current_memory.available / (1024**2):.2f} MB")
+                # Throttled progress reporting
+                if time.time() - last_report > 1:
+                    print(f"📊 Filled: {allocated_mb:.2f} MiB | "
+                          f"Free: {psutil.virtual_memory().available / (1024**2):.2f} MiB | "
+                          f"Chunk: {chunk_size/(1024**2):.2f} MiB")
+                    last_report = time.time()
                     
             except MemoryError:
-                print("Memory allocation failed - system may be running out of memory")
-                break
+                time.sleep(0.1)
+                continue
                 
     except KeyboardInterrupt:
-        print("\nInterrupted by user")
+        print("\n" + "-" * 60)
+        print("Releasing memory (this may take time)...")
     
-    print(f"Total memory consumed: {allocated_mb} MB")
-    print("Press Enter to release memory...")
-    input()
-    
-    # Release memory
-    memory_blocks.clear()
-    print("Memory released")
+    # Release memory in chunks
+    total_blocks = len(memory_blocks)
+    for i in range(0, len(memory_blocks), 100):
+        del memory_blocks[:100]
+        if i % 1000 == 0:
+            print(f"🔄 Releasing: {i}/{total_blocks} blocks", end='\r')
+    print(f"\n✅ Memory fully released. Freed: {allocated_mb:.2f} MiB")
 
 if __name__ == "__main__":
     # Check if running on Linux
@@ -78,12 +82,16 @@ if __name__ == "__main__":
         print("This script is designed for Linux systems only!")
         sys.exit(1)
         
-    # Confirm before proceeding
-    print("WARNING: This script will consume ALL available RAM!")
-    print("This may make your system unresponsive and could cause data loss.")
-    response = input("Do you want to continue? (yes/no): ")
+    # Critical warning with simple y/n confirmation
+    print("\n" + "=" * 50)
+    print("⚠️  WARNING: This will AGGRESSIVELY consume ALL RAM!")
+    print("⚠️  System WILL become unresponsive. Data loss possible!")
+    print("⚠️  Only run on test systems with no important processes.")
+    print("=" * 50)
     
-    if response.lower() in ['yes', 'y']:
-        consume_memory()
-    else:
+    response = input("\nDo you want to continue? (y/n): ").strip().lower()
+    if response not in ['y', 'yes']:
         print("Operation cancelled")
+        sys.exit(1)
+
+    consume_memory()
